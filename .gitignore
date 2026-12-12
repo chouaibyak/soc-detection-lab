@@ -1,0 +1,27 @@
+# 1. Secrets & certificats (NE JAMAIS ENVOYER SUR GITHUB)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+
+# 2. Binaires & archives téléchargés (Elastic Agent, Sysmon, etc.)
+*.tar.gz
+*.zip
+*.exe
+elastic-agent-*/
+Sysmon/
+es_data/
+
+# 3. Python (pour vos scripts de la Phase 0 et suivantes)
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# 4. Fichiers temporaires / OS / VS Code
+*.log
+.DS_Store
+Thumbs.db
+.vscode/

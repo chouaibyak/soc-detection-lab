@@ -1,0 +1,303 @@
+# Tests essentiels du laboratoire Elastic Stack
+
+## 1. Objectif
+
+L'objectif est de vérifier le fonctionnement de la chaîne principale demandée dans la roadmap :
+
+```text
+Elastic Agent -> ingestion -> Elasticsearch -> index/data stream -> Kibana Discover
+```
+
+Les tests doivent prouver que :
+
+- Elasticsearch et Kibana fonctionnent ;
+- Elasticsearch peut recevoir et stocker un événement ;
+- Kibana Discover permet de retrouver cet événement ;
+- Elastic Agent peut collecter de vrais journaux ;
+- les données sont conservées après un redémarrage.
+
+> La configuration actuelle désactive la sécurité avec `xpack.security.enabled=false`. Elle doit rester limitée à un laboratoire local et ne doit pas être exposée sur Internet.
+
+---
+
+## 2. Test du démarrage des services
+
+Depuis le dossier du projet, lancer les conteneurs :
+
+```bash
+cd /home/chouaib/Documents/soc
+docker compose up -d
+```
+
+Vérifier leur état :
+
+```bash
+docker compose ps
+```
+
+Résultat attendu :
+
+- `elastic-permanent` est dans l'état `Up` ;
+- `kibana-permanent` est dans l'état `Up` ;
+- Elasticsearch utilise le port `9200` ;
+- Kibana utilise le port `5601`.
+
+En cas de problème, afficher les journaux :
+
+```bash
+docker compose logs --tail=100 elasticsearch
+docker compose logs --tail=100 kibana
+```
+
+Preuve à conserver : une capture du résultat de `docker compose ps`.
+
+---
+
+## 3. Test d'Elasticsearch
+
+### 3.1 Vérifier l'accès à Elasticsearch
+
+```bash
+curl http://localhost:9200
+```
+
+Résultat attendu : Elasticsearch renvoie une réponse JSON contenant son nom, le nom du cluster et sa version.
+
+### 3.2 Vérifier la santé du cluster
+
+```bash
+curl "http://localhost:9200/_cluster/health?pretty"
+```
+
+Le champ `status` doit être `green` ou `yellow`.
+
+- `green` : tous les fragments sont disponibles ;
+- `yellow` : les données restent disponibles, mais certaines répliques ne sont pas affectées ;
+- `red` : une partie des données est indisponible et le test échoue.
+
+Dans un laboratoire composé d'un seul nœud, un état `yellow` peut être normal.
+
+Preuves à conserver :
+
+- une capture de la réponse JSON d'Elasticsearch ;
+- une capture de l'état du cluster.
+
+---
+
+## 4. Test d'ingestion d'un événement
+
+Ce test vérifie qu'Elasticsearch peut recevoir et stocker un journal.
+
+### 4.1 Envoyer un événement de test
+
+```bash
+curl -X POST "http://localhost:9200/logs-lab-$(date +%Y.%m.%d)/_doc?refresh=true" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"@timestamp\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",
+    \"event.category\": \"authentication\",
+    \"event.outcome\": \"failure\",
+    \"user.name\": \"admin\",
+    \"source.ip\": \"192.168.1.50\",
+    \"message\": \"Échec de connexion au laboratoire\"
+  }"
+```
+
+Résultat attendu : la réponse contient :
+
+```json
+"result": "created"
+```
+
+### 4.2 Vérifier la création de l'index
+
+```bash
+curl "http://localhost:9200/_cat/indices/logs-lab-*?v"
+```
+
+Résultat attendu : un index commençant par `logs-lab-` apparaît avec au moins un document.
+
+### 4.3 Rechercher l'événement dans Elasticsearch
+
+```bash
+curl "http://localhost:9200/logs-lab-*/_search?q=event.outcome:failure&pretty"
+```
+
+Résultat attendu : l'événement contenant le message `Échec de connexion au laboratoire` apparaît dans la réponse.
+
+Preuves à conserver :
+
+- une capture du résultat `created` ;
+- une capture de la liste des index ;
+- une capture de l'événement retrouvé.
+
+---
+
+## 5. Test de Kibana Discover
+
+### 5.1 Vérifier Kibana
+
+Ouvrir dans le navigateur :
+
+```text
+http://localhost:5601
+```
+
+Résultat attendu : la page d'accueil de Kibana s'affiche.
+
+### 5.2 Créer une vue de données
+
+Dans Kibana :
+
+1. ouvrir **Stack Management** ;
+2. ouvrir **Data Views** ;
+3. cliquer sur **Create data view** ;
+4. donner le nom `Logs du laboratoire` ;
+5. saisir le motif `logs-lab-*` ;
+6. sélectionner `@timestamp` comme champ temporel ;
+7. enregistrer la vue.
+
+### 5.3 Retrouver l'événement dans Discover
+
+1. ouvrir **Analytics > Discover** ;
+2. sélectionner la vue `Logs du laboratoire` ;
+3. choisir la période **Last 15 minutes** ou **Last 1 hour** ;
+4. saisir la requête KQL :
+
+```kql
+event.category: "authentication" and event.outcome: "failure"
+```
+
+5. actualiser les résultats ;
+6. ouvrir l'événement et vérifier les champs `user.name`, `source.ip` et `message`.
+
+Si l'événement ne s'affiche pas :
+
+- choisir **Last 24 hours** ;
+- vérifier que la vue `Logs du laboratoire` est sélectionnée ;
+- renvoyer l'événement avec la commande de la section 4.1.
+
+Preuve à conserver : une capture de Discover montrant la requête KQL et l'événement trouvé.
+
+---
+
+## 6. Test d'Elastic Agent et de Fleet
+
+Elastic Agent est nécessaire pour démontrer la collecte automatique de vrais journaux. Cependant, Fleet utilise les fonctions de sécurité d'Elastic, notamment les clés API et les jetons d'enrôlement.
+
+La configuration actuelle contient :
+
+```yaml
+xpack.security.enabled=false
+```
+
+Le test Fleet complet doit donc être réalisé dans un déploiement où la sécurité Elastic est activée. Il ne faut pas déclarer Fleet comme validé tant que cette configuration n'a pas été réalisée.
+
+### 6.1 Installer l'agent dans un environnement sécurisé
+
+Dans Kibana :
+
+1. ouvrir **Management > Fleet** ;
+2. initialiser Fleet si Kibana le demande ;
+3. créer une politique d'agent nommée `Politique Linux Lab` ;
+4. ajouter l'intégration **System** à cette politique ;
+5. ouvrir **Agents**, puis cliquer sur **Add agent** ;
+6. sélectionner la politique créée ;
+7. copier la commande d'installation générée par Kibana ;
+8. exécuter cette commande avec les droits administrateur sur la machine à surveiller ;
+9. attendre que l'agent apparaisse avec le statut `Healthy`.
+
+> Le jeton d'enrôlement affiché dans la commande est une information sensible. Il doit être masqué dans le rapport et dans les captures.
+
+### 6.2 Vérifier les journaux collectés
+
+Dans Kibana Discover :
+
+1. sélectionner la vue de données correspondant aux journaux, généralement `logs-*` ;
+2. sélectionner la période **Last 15 minutes** ou **Last 1 hour** ;
+3. rechercher les événements de la machine avec une requête comme :
+
+```kql
+host.name: "NOM-DE-LA-MACHINE"
+```
+
+ou :
+
+```kql
+event.dataset: "system.auth"
+```
+
+4. vérifier la présence des champs `agent.name`, `host.name`, `event.dataset` et `message`.
+
+Preuves à conserver :
+
+- une capture de l'agent au statut `Healthy` dans Fleet ;
+- une capture d'un journal réel affiché dans Discover.
+
+---
+
+## 7. Test de persistance des données
+
+Ce test vérifie que le volume Docker conserve les index après le redémarrage des services.
+
+### 7.1 Compter les événements avant le redémarrage
+
+```bash
+curl "http://localhost:9200/logs-lab-*/_count?pretty"
+```
+
+Noter le nombre affiché dans `count` : ....................
+
+### 7.2 Redémarrer les conteneurs
+
+```bash
+docker compose down
+docker compose up -d
+```
+
+Attendre le démarrage des services, puis vérifier :
+
+```bash
+docker compose ps
+```
+
+### 7.3 Vérifier que l'événement existe toujours
+
+```bash
+curl "http://localhost:9200/logs-lab-*/_count?pretty"
+```
+
+Résultat attendu : le nombre de documents est identique avant et après le redémarrage.
+
+> Ne pas utiliser `docker compose down -v`, car l'option `-v` supprime le volume et les données Elasticsearch.
+
+Preuve à conserver : une capture montrant que les documents existent encore après le redémarrage.
+
+---
+
+## 8. Tableau de validation
+
+| Test | Résultat attendu | Statut | Preuve |
+|---|---|---|---|
+| Démarrage | Elasticsearch et Kibana sont `Up` | À faire | Capture de `docker compose ps` |
+| Elasticsearch | L'API répond et le cluster n'est pas `red` | À faire | Réponse JSON et santé du cluster |
+| Ingestion | L'événement est créé et stocké | À faire | Résultat `created` et index |
+| Discover | L'événement est retrouvé avec KQL | À faire | Capture de Discover |
+| Elastic Agent | L'agent est `Healthy` et envoie des logs | À faire | Fleet et journal réel |
+| Persistance | Les données restent après redémarrage | À faire | Résultat de `_count` |
+
+Valeurs possibles pour la colonne Statut : `Réussi`, `Échec` ou `Non testé`.
+
+---
+
+## 9. Conclusion à compléter
+
+Les tests ont permis de vérifier le démarrage d'Elasticsearch et de Kibana, l'ingestion d'un événement, son stockage dans un index et sa recherche dans Kibana Discover. Le redémarrage des conteneurs a également permis de vérifier la persistance des données.
+
+Si Elastic Agent a été testé, ajouter :
+
+> Elastic Agent a collecté des journaux réels de la machine surveillée. Son statut `Healthy` dans Fleet et la présence de ses événements dans Discover valident la chaîne complète de collecte, d'ingestion, de stockage et de recherche.
+
+Si Elastic Agent n'a pas encore été testé, ajouter :
+
+> Le test d'Elastic Agent et de Fleet reste à réaliser dans un déploiement où la sécurité Elastic est activée.
