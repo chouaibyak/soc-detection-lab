@@ -1,18 +1,6 @@
-# 
-
-# 
-
-# 
-
-# 
-
-# 
-
 # **Mise en œuvre d'une architecture SIEM Elastic :** 
 
-*De la conteneurisation Docker à la surveillance des endpoints Windows avec Sysmon et Fleet Server*
-
-# 
+*De la conteneurisation Docker à la surveillance des endpoints Windows avec Sysmon et Fleet Server* 
 
 # **Table des matières** 
 
